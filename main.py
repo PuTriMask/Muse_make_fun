@@ -18,8 +18,16 @@ Clause (a OR b) <=> (!a -> b) and (!b -> a)
 Speed notes (ranking is by CPU time, 0.75s wall cap per hidden test):
 - Single fast parse: map(int, read().split())
 - Graph built directly while parsing — no second pass over clauses,
-  no compact-mapping pass.
-- Iterative Tarjan, parallel int stacks, locals bound in hot loop.
+  no compact-mapping pass. Literal -> node mapping is plain arithmetic
+  (2*a-2 for a>0, -2*a-1 for a<0), no abs() call.
+- Iterative Tarjan where each DFS frame holds a live iterator over the
+  node's adjacency list; the `for w in it: ... break` pattern resumes
+  the iterator, so there is no per-frame index bookkeeping at all.
+- SCC pop checks x/!x without allocating a members list: when popping w,
+  its negation is in the same SCC iff already popped into this component
+  or still on the stack at/below the root's index. Singleton SCCs (stack
+  top is the root) skip the check entirely, and nodes with no outgoing
+  edges are marked done without pushing a frame.
 - Early UNSAT exit: as soon as an SCC contains both x and !x,
   stop traversing that instance.
 """
@@ -30,7 +38,6 @@ def solve() -> None:
     data = list(map(int, sys.stdin.buffer.read().split()))
     if not data:
         return
-    pos = 0
     t = data[0]
     pos = 1
     out = []
@@ -42,88 +49,84 @@ def solve() -> None:
         pos += 2
         v2 = n << 1
         graph = [[] for _ in range(v2)]
-
-        # Build implication graph directly from the token stream.
+        g = graph
+        d = data
         for _ in range(m):
-            a = data[pos]
-            b = data[pos + 1]
+            a = d[pos]
+            b = d[pos + 1]
             pos += 2
             if a == -b:
                 continue
-            # node(a)
-            av = a - 1 if a > 0 else -a - 1
-            bv = b - 1 if b > 0 else -b - 1
-            a_node = (av << 1) | (0 if a > 0 else 1)
-            b_node = (bv << 1) | (0 if b > 0 else 1)
-            graph[a_node ^ 1].append(b_node)
-            graph[b_node ^ 1].append(a_node)
+            an = (a << 1) - 2 if a > 0 else (-a << 1) - 1
+            bn = (b << 1) - 2 if b > 0 else (-b << 1) - 1
+            g[an ^ 1].append(bn)
+            g[bn ^ 1].append(an)
 
-        # Iterative Tarjan
         index = [-1] * v2
         low = [0] * v2
         onstack = bytearray(v2)
         comp = [-1] * v2
-        stack = []
-        idx_counter = 0
-        comp_id = 0
-        unsat = False
-
-        g = graph
         idx = index
         lo = low
         onst = onstack
         cm = comp
-        st = stack
+        st = []
+        idx_counter = 0
+        comp_id = 0
+        unsat = False
 
         for root in range(v2):
-            if unsat or idx[root] != -1:
+            if idx[root] != -1:
                 continue
-            vs = [root]
-            iters = [0]
+            if not g[root]:
+                idx[root] = lo[root] = idx_counter
+                idx_counter += 1
+                cm[root] = comp_id
+                comp_id += 1
+                continue
+            vs = [[root, iter(g[root])]]
             idx[root] = lo[root] = idx_counter
             idx_counter += 1
             st.append(root)
             onst[root] = 1
             while vs:
-                v = vs[-1]
-                i = iters[-1]
-                gv = g[v]
-                if i < len(gv):
-                    iters[-1] = i + 1
-                    w = gv[i]
+                v, it = vs[-1]
+                advanced = False
+                for w in it:
                     iw = idx[w]
                     if iw == -1:
                         idx[w] = lo[w] = idx_counter
                         idx_counter += 1
                         st.append(w)
                         onst[w] = 1
-                        vs.append(w)
-                        iters.append(0)
+                        vs.append([w, iter(g[w])])
+                        advanced = True
+                        break
                     elif onst[w] and iw < lo[v]:
                         lo[v] = iw
-                else:
+                if not advanced:
                     vs.pop()
-                    iters.pop()
                     if vs:
-                        parent = vs[-1]
+                        parent = vs[-1][0]
                         lv = lo[v]
                         if lv < lo[parent]:
                             lo[parent] = lv
                     if lo[v] == idx[v]:
-                        # pop SCC, collect members for x / !x check
-                        members = []
-                        while True:
+                        if st[-1] == v:
                             w = st.pop()
                             onst[w] = 0
                             cm[w] = comp_id
-                            members.append(w)
-                            if w == v:
-                                break
-                        # if any member's negation is in this SCC -> UNSAT
-                        for w in members:
-                            if cm[w ^ 1] == comp_id:
-                                unsat = True
-                                break
+                        else:
+                            iv = idx[v]
+                            while True:
+                                w = st.pop()
+                                onst[w] = 0
+                                cm[w] = comp_id
+                                nw = w ^ 1
+                                if cm[nw] == comp_id or (onst[nw] and idx[nw] >= iv):
+                                    unsat = True
+                                if w == v:
+                                    break
                         comp_id += 1
                         if unsat:
                             break

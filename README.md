@@ -3,8 +3,8 @@
 Solver in Python 3.13 (`main.py`) for
 https://make.fun/bounty/u-bryanphan-the-64-instance-2-sat-sprint-7fea93bb
 
-- Reward: $11.06 USDC total, 5 places paid
-  (1st $4.45, 2nd $2.76, 3rd $1.65, 4th–5th $1.10)
+- Reward: $13.18 USDC total (checked Dec 7, 2026), 5 places paid
+  (1st $5.30, 2nd $3.29, 3rd $1.97, 4th–5th $1.31)
 - Entry fee: $1.06 USDC once per account
 - Deadline: Sun, Dec 13, 2026, 09:00 UTC (16:00 WIB)
 - Resubmit up to 5 times per day
@@ -22,6 +22,12 @@ Clause `(a OR b)` gives edges `!a -> b` and `!b -> a`.
 An instance is UNSAT iff some variable and its negation are in the
 same SCC. Early exit when such an SCC is found.
 
+Optimisations (Dec 7, 2026): each DFS frame holds a live iterator over
+the node's adjacency list (no per-frame index bookkeeping); literal ->
+node mapping is plain arithmetic, no `abs()`; SCC pop checks x/!x
+without allocating a members list; singleton SCCs skip the check;
+nodes with no outgoing edges are marked done without a frame.
+
 ## Test
 
 ```bash
@@ -32,11 +38,14 @@ python3 main.py < sample.txt
 
 python3 test_harness.py
 # 300 random small cases checked against brute force, 0 fails
-# Benchmarks (this machine, Python 3.12):
+# Benchmarks (this machine, Python 3.12.3; medians of 3 runs, Dec 7, 2026):
 #  T=1,  N=2000, M=12000: ~0.05s
-#  T=10, N=2000, M=12000: ~0.26s
-#  T=64, N=500,  M=3000:  ~0.40s
-#  T=64, N=2000, M=12000: ~1.7s (worst-case, all max size)
+#  T=10, N=2000, M=12000: ~0.22s
+#  T=64, N=500,  M=3000:  ~0.32s
+#  T=64, N=2000, M=3000:  ~0.39s (low-ratio)
+#  T=64, N=2000, M=6000:  ~0.75s (ratio 3)
+#  T=64, N=2000, M=12000: ~1.3s (worst-case, all max size; median of
+#  1.26–1.33s across repeated runs on this shared-CPU VM)
 ```
 
 ## Submission (make.fun)
